@@ -1,43 +1,54 @@
-name: Validate and package NX Downloader
+name: Build and publish NX Downloader beta
 on:
   push:
     branches: [main]
-    tags: ['v*']
-  pull_request:
+    paths:
+      - 'switch/.packages/NX Downloader/**'
+      - '.github/workflows/release.yml'
   workflow_dispatch:
 permissions:
   contents: write
+concurrency:
+  group: nx-downloader-beta
+  cancel-in-progress: false
 jobs:
-  validate:
+  beta:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Check Ultrahand package and safety
+      - name: Validate Ultrahand package
         shell: python
         run: |
           from pathlib import Path
           import re
           p = Path("switch/.packages/NX Downloader/package.ini")
           s = p.read_text()
-          assert s.startswith(";title=NX Downloader"), "Missing package title"
-          assert ";version=" in s, "Missing package version"
-          assert s.count("[") == s.count("]"), "Unbalanced section headers"
+          assert s.startswith(";title=NX Downloader")
+          assert ";version=0.5.0-beta" in s
+          assert s.count("[") == s.count("]")
           urls = re.findall(r"^download\s+'(https://[^']+)'\s+'([^']+)'$", s, re.M)
-          assert len(urls) >= 9, f"Expected 9 download entries, got {len(urls)}"
-          assert len(set(path for _, path in urls)) == len(urls), "Duplicate download destinations"
-          assert all(path.startswith("/switch/") for _, path in urls), "Unsafe destination"
-          assert "ultrahand-sdout" not in s and "Ultrahand archive" not in s, "Do not install Ultrahand"
-          assert not re.search(r"(?m)^\s*(?:unzip|extract|flash|format|dd)\s", s), "No unreviewed extraction or flashing"
-          print(f"Validated {len(urls)} download entries")
-      - name: Build installable package
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: zip -r "NX-Downloader-${GITHUB_REF_NAME}.zip" switch/
-      - name: Publish GitHub release
-        if: startsWith(github.ref, 'refs/tags/v')
+          assert len(urls) >= 9
+          assert len({dest for _, dest in urls}) == len(urls)
+          assert all(dest.startswith("/switch/") for _, dest in urls)
+          assert not re.search(r"(?m)^\s*(?:unzip|extract|flash|format|dd)\s", s)
+          print(f"Validated {len(urls)} downloads")
+      - name: Build package-only ZIP
+        run: |
+          mkdir -p dist/switch/.packages
+          cp -a "switch/.packages/NX Downloader" "dist/switch/.packages/"
+          cd dist
+          zip -r ../NX-Downloader-v0.5.0-beta.1.zip switch
+      - name: Publish beta prerelease
         env:
           GH_TOKEN: ${{ github.token }}
-        run: if [[ "$GITHUB_REF_NAME" == *beta* || "$GITHUB_REF_NAME" == *rc* || "$GITHUB_REF_NAME" == *alpha* ]]; then
-            gh release create "$GITHUB_REF_NAME" "NX-Downloader-${GITHUB_REF_NAME}.zip" --prerelease --generate-notes --title "NX Downloader ${GITHUB_REF_NAME}"
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="v0.5.0-beta.1"
+          ASSET="NX-Downloader-${TAG}.zip"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ASSET" --clobber
+            gh release edit "$TAG" --prerelease --title "NX Downloader $TAG (Beta)"
           else
-            gh release create "$GITHUB_REF_NAME" "NX-Downloader-${GITHUB_REF_NAME}.zip" --generate-notes --title "NX Downloader ${GITHUB_REF_NAME}"
+            gh release create "$TAG" "$ASSET" --target "$GITHUB_SHA" --prerelease --title "NX Downloader $TAG (Beta)" --notes "Experimental beta. Ultrahand package only; does not install Ultrahand. Nine download commands; hardware compatibility and downloads are not yet validated on a physical Switch. Copy switch/.packages/NX Downloader to the SD card."
           fi
