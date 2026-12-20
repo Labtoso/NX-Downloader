@@ -5,6 +5,8 @@ on:
     paths:
       - 'switch/.packages/NX Downloader/**'
       - '.github/workflows/release.yml'
+      - 'docs/**'
+      - 'README.md'
   workflow_dispatch:
 permissions:
   contents: write
@@ -24,10 +26,13 @@ jobs:
           p = Path("switch/.packages/NX Downloader/package.ini")
           s = p.read_text()
           assert s.startswith(";title=NX Downloader")
-          assert ";version=0.5.1-beta" in s
+          assert ";version=0.6.0-beta" in s
           assert s.count("[") == s.count("]")
           urls = re.findall(r"^download\s+'(https://[^']+)'\s+'([^']+)'$", s, re.M)
           assert len(urls) >= 9
+          assert "[@Advanced]" in s and "[@Pro Tools]" in s
+          assert "[Developer Settings]" in s
+          assert "[Backup existing JKSV app]" in s
           assert len({dest for _, dest in urls}) == len(urls)
           assert all(dest.startswith("/switch/") for _, dest in urls)
           assert not re.search(r"(?m)^\s*(?:unzip|extract|flash|format|dd)\s", s)
@@ -37,13 +42,13 @@ jobs:
           mkdir -p dist/switch/.packages
           cp -a "switch/.packages/NX Downloader" "dist/switch/.packages/"
           cd dist
-          zip -r ../NX-Downloader-v0.5.1-beta.1.zip switch
+          zip -r ../NX-Downloader-v0.6.0-beta.1.zip switch
       - name: Verify ZIP structure and contents
         shell: python
         run: |
           from pathlib import Path
           from zipfile import ZipFile
-          asset = Path("NX-Downloader-v0.5.1-beta.1.zip")
+          asset = Path("NX-Downloader-v0.6.0-beta.1.zip")
           assert asset.is_file()
           with ZipFile(asset) as z:
             names = z.namelist()
@@ -51,8 +56,9 @@ jobs:
             assert expected in names, "Missing Ultrahand package"
             assert not any(n.startswith("switch/atmosphere/") for n in names), "Unexpected system files"
             content = z.read(expected).decode("utf-8")
-            assert ";version=0.5.1-beta" in content
+            assert ";version=0.6.0-beta" in content
             assert "[@Help & Diagnostics]" in content
+            assert "[@Advanced]" in content
             print(f"ZIP verified: {asset.stat().st_size} bytes, {len(names)} entries")
       - name: Publish beta prerelease
         env:
@@ -60,11 +66,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          TAG="v0.5.1-beta.1"
+          TAG="v0.6.0-beta.1"
           ASSET="NX-Downloader-${TAG}.zip"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$ASSET" --clobber
             gh release edit "$TAG" --prerelease --title "NX Downloader $TAG (Beta)"
           else
-            gh release create "$TAG" "$ASSET" --target "$GITHUB_SHA" --prerelease --title "NX Downloader $TAG (Beta)" --notes "Experimental beta. Ultrahand package only; does not install Ultrahand. Nine download commands; hardware compatibility and downloads are not yet validated on a physical Switch. Copy switch/.packages/NX Downloader to the SD card."
+            gh release create "$TAG" "$ASSET" --target "$GITHUB_SHA" --prerelease --title "NX Downloader $TAG (Beta)" --notes-file docs/BETA_RELEASE_NOTES.md
           fi
