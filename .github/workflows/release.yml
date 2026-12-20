@@ -1,26 +1,39 @@
-name: Publish NX Downloader release
+name: Validate and package NX Downloader
 on:
   push:
-    tags:
-      - 'v*'
+    branches: [main]
+    tags: ['v*']
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: write
 jobs:
-  release:
+  validate:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Validate package
+      - name: Check Ultrahand package and safety
+        shell: python
         run: |
-          test -s "switch/.packages/NX Downloader/package.ini"
-          grep -q '^;title=NX Downloader' "switch/.packages/NX Downloader/package.ini"
-      - name: Build installable archive
-        run: |
-          cd "$GITHUB_WORKSPACE"
-          zip -r "NX-Downloader-${GITHUB_REF_NAME}.zip" switch/
-      - name: Publish GitHub Release
+          from pathlib import Path
+          import re
+          p = Path("switch/.packages/NX Downloader/package.ini")
+          s = p.read_text()
+          assert s.startswith(";title=NX Downloader"), "Missing package title"
+          assert ";version=" in s, "Missing package version"
+          assert s.count("[") == s.count("]"), "Unbalanced section headers"
+          urls = re.findall(r"^download\s+'(https://[^']+)'\s+'([^']+)'$", s, re.M)
+          assert len(urls) >= 9, f"Expected 9 download entries, got {len(urls)}"
+          assert len(set(path for _, path in urls)) == len(urls), "Duplicate download destinations"
+          assert all(path.startswith("/switch/") for _, path in urls), "Unsafe destination"
+          assert "ultrahand-sdout" not in s and "Ultrahand archive" not in s, "Do not install Ultrahand"
+          assert not re.search(r"(?m)^\s*(?:unzip|extract|flash|format|dd)\s", s), "No unreviewed extraction or flashing"
+          print(f"Validated {len(urls)} download entries")
+      - name: Build installable package
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: zip -r "NX-Downloader-${GITHUB_REF_NAME}.zip" switch/
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" "NX-Downloader-${GITHUB_REF_NAME}.zip" --generate-notes --title "NX Downloader ${GITHUB_REF_NAME}"
+        run: gh release create "$GITHUB_REF_NAME" "NX-Downloader-${GITHUB_REF_NAME}.zip" --generate-notes --title "NX Downloader ${GITHUB_REF_NAME}"
